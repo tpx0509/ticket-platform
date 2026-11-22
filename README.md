@@ -158,9 +158,33 @@ sudo logrotate -f /etc/logrotate.d/ticket-app     # 立即切一次，验证
 
 备份目录 `/var/backups/ticket` 权限 `700`、dump 文件 `600`：里面是全库明文数据。**备份和数据库在同一块盘上**，当前只能防误删和迁移出错，防不了磁盘损坏——异地存储留待后续。
 
-## 环境变量
+## 环境变量与密钥
 
 全部通过根目录 `.env` 注入，代码中不出现任何硬编码连接串或密钥。字段说明见 `.env.example`。
+
+密钥管理分三层，当前停在第二层：
+
+| 层级 | 做法 | 谁能读到 | 防什么 |
+|---|---|---|---|
+| 本地开发 | `.env`（已被 gitignore） | 本机用户 | 误提交到仓库 |
+| **当前：服务器** | `.env` 权限 `600`，compose 注入环境变量 | `ubuntu` 用户；**任何能执行 `docker` 命令的人**（`docker inspect` 直接打印全部变量） | 同机其他账号、仓库泄露 |
+| 企业 | KMS / Vault / 云密钥服务，进程启动时按需取，不落盘 | 受审计的服务身份 | 拥有主机权限的人 |
+
+两个必须知道的事实：
+
+- **环境变量不是秘密**。`docker inspect td-api` 会把 `JWT_ACCESS_SECRET` 原样打出来。真正的隔离要靠 KMS 那种「进程拿不到明文，只能拿到短期凭证」的机制，单机部署做不到，也超出这个项目的威胁模型。
+- **`NODE_ENV=production` 是密钥校验的开关**。`env.schema.ts` 里那道「生产环境禁止 `dev_only` 开头密钥」的检查只在 `production` 下执行；服务器 `.env` 漏写这一行，校验就整个失效。
+
+轮换密钥（怀疑泄露时）：
+
+```bash
+cd ~/ticket-platform
+NEW=$(openssl rand -hex 24)
+sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$NEW|" .env
+docker compose up -d --force-recreate app
+```
+
+改完所有已签发的 access token 立即失效，用户需要重新登录；refresh token 用的是另一个密钥，改哪个影响哪一批。
 
 ## 文档
 

@@ -48,6 +48,9 @@ services:
       # 容器内固定 4000，宿主机端口由 API_HOST_PORT 决定，两者互不影响
       API_PORT: 4000
       NODE_ENV: ${NODE_ENV:-development}
+      # ↑ 服务器 .env 里必须显式写 NODE_ENV=production。不写的话这里会取默认值
+      #   development，env.schema.ts 里那道「生产环境禁止 dev_only 密钥」的校验
+      #   就整个不生效 —— 密钥用了开发期默认值也照常启动。
       # 连接串在这里现拼：宿主机 .env 里的 DATABASE_URL 指向 localhost，
       # 直接抄进容器会连到自己。服务名 postgres / redis 就是 compose 网络里的 DNS。
       DATABASE_URL: "postgresql://ticket_app:${APP_DB_PASSWORD:-devlocal_app}@postgres:5432/${POSTGRES_DB:-ticket_dev}?schema=public&connection_limit=10"
