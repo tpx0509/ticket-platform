@@ -1,5 +1,5 @@
 {
-  "last_completed": 17,
+  "last_completed": 18,
   "days": {
     "2": {
       "date": "2026-11-03",
@@ -111,6 +111,12 @@
       "title": "Nginx + HTTPS + CI/CD",
       "commits": ["88870ba", "23a1fcb", "d3583dc", "27f8a28", "d10999c", "db87c5e", "7acd10e"],
       "wallpaper": "day-18.png"
+    },
+    "18": {
+      "date": "2026-11-22",
+      "title": "运维基本功",
+      "commits": ["d40f15c", "68b6645", "da12fe8", "6523ad6", "87292b2", "7d74ac9", "b151c7b"],
+      "wallpaper": "day-19.png"
     }
   }
 }
