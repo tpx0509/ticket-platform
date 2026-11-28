@@ -101,6 +101,14 @@ export interface LoginResult {
   user: Pick<User, 'id' | 'email' | 'name'>
 }
 
+/** 注册入参。orgName 可省，后端会默认成「{name} 的工作台」 */
+export interface RegisterBody {
+  email: string
+  password: string
+  name: string
+  orgName?: string
+}
+
 export interface Attachment {
   id: string
   fileName: string

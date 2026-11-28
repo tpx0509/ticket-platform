@@ -12,6 +12,11 @@ export const registerSchema = z
     // 上限只是兜底，argon2 不像 bcrypt 有 72 字节截断问题
     password: z.string().min(8, '密码至少 8 位').max(128, '密码过长'),
     name: z.string().min(1, '名字不能为空').max(50, '名字过长'),
+    /**
+     * 组织名。可选：不填就用「{name} 的工作台」。
+     * 注册即建组织，所以这个名字会显示在左上角的组织切换器里。
+     */
+    orgName: z.string().trim().min(1, '组织名不能为空').max(50, '组织名过长').optional(),
   })
   .strict();
 

@@ -2,7 +2,7 @@ import { computed, reactive } from 'vue'
 
 import { authApi } from '@/api'
 import { tokenStore } from '@/api/client'
-import type { User } from '@/api/types'
+import type { RegisterBody, User } from '@/api/types'
 import { clearOrgs } from './config'
 
 /**
@@ -24,6 +24,20 @@ export async function login(email: string, password: string): Promise<void> {
   // refreshToken 由后端塞进 httpOnly cookie，JS 拿不到也不需要拿
   tokenStore.set(result.accessToken)
   session.user = await authApi.me()
+}
+
+/**
+ * 注册并直接登录。
+ *
+ * 后端 `POST /auth/register` 只建资源、不发 token（它返回 201，不是会话），
+ * 所以这里紧接着用同一份凭据调一次 login —— 否则用户注册完还要再填一遍密码。
+ *
+ * 第二步失败不吞掉：账号已经建好了，错误必须让页面显示出来，
+ * 提示「账号已创建，请用刚才的密码登录」，而不是让人以为注册整个失败了。
+ */
+export async function register(body: RegisterBody): Promise<void> {
+  await authApi.register(body)
+  await login(body.email, body.password)
 }
 
 /**

@@ -12,6 +12,16 @@ const router = createRouter({
       component: () => import('./views/LoginView.vue'),
       meta: { public: true },
     },
+    /**
+     * 注册页也是 public。已登录的人访问会被下面的守卫送回列表 ——
+     * 一个已经登录的人再去建第二个账号，多半是点错了。
+     */
+    {
+      path: '/register',
+      name: 'register',
+      component: () => import('./views/RegisterView.vue'),
+      meta: { public: true },
+    },
     { path: '/', redirect: '/tickets' },
     {
       path: '/tickets',

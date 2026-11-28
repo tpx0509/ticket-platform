@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
@@ -6,7 +6,6 @@ import { JwtService } from '@nestjs/jwt';
 
 import { AppError } from '../common/error-codes';
 import { ConfigService } from '../config/config.service';
-import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../infra/prisma/prisma.service';
 import type { LoginInput, RegisterInput } from './auth.schema';
 
@@ -20,6 +19,33 @@ const PUBLIC_USER_FIELDS = {
   name: true,
   createdAt: true,
 } as const;
+
+/**
+ * 组织 slug。只用于唯一标识，不参与任何路由，所以随机串就够。
+ * 用组织名派生会同时遇到中文、重名、超长三个问题，收益只是「好看一点」。
+ */
+function buildOrgSlug(): string {
+  return `ws-${randomBytes(6).toString('hex')}`;
+}
+
+/**
+ * 判断某个唯一约束冲突是不是发生在指定列上。
+ *
+ * 这里不能用 `instanceof Prisma.PrismaClientKnownRequestError`：项目走的是
+ * driver adapter，抛出来的错误实例来自运行时内部，跟 `Prisma` 命名空间里导出的
+ * 那个类不是同一个引用，`instanceof` 恒为 false —— 结果就是 409 静默退化成 500。
+ * （2026-11-29 实测重复注册返回 500 才发现这个问题。）
+ *
+ * 改用鸭子类型 + 在 meta/message 里找列名：meta 的形状不稳定，
+ * 有时是 `{ target: ['email'] }`，有时是 `{ constraint: 'users_email_key' }`。
+ */
+function isUniqueViolationOn(error: unknown, column: string): boolean {
+  const candidate = error as { code?: string; meta?: unknown; message?: string };
+  if (candidate?.code !== 'P2002') return false;
+
+  const haystack = `${JSON.stringify(candidate.meta ?? '')} ${candidate.message ?? ''}`;
+  return haystack.includes(column);
+}
 
 /** 签进 JWT 的内容。只放「识别身份」用的，不放任何敏感信息。 */
 export interface JwtPayload {
@@ -53,26 +79,57 @@ export class AuthService {
   ) {}
 
   /**
-   * 注册。
+   * 注册：建用户 + 建组织 + 把用户设为该组织 owner，三件事一个事务。
    *
-   * `users` 表没有 RLS（用户是跨组织存在的，没有单一 org_id 可用来隔离），
-   * 所以这里直接走普通连接，不进 withTenant。
+   * 为什么不复用 `withTenant()`：它自带事务，而这里要求「用户和组织要么都成功、
+   * 要么都不留」。分开做的话，组织建失败会剩下一个「注册成功但进不去」的孤儿用户，
+   * 用户自己修不了，只能找管理员删号。所以直接写 `set_config`，语义与 withTenant
+   * 完全一致（都是 `is_local = true`，事务结束即失效）。
+   *
+   * 组织 id 必须由应用先生成、不能等数据库默认值 —— organizations 的 RLS 策略
+   * 要求 `WITH CHECK (id = current_setting('app.org_id'))`，而 GUC 要在插入之前
+   * 设好，拿不到 id 就没法设。
    */
   async register(input: RegisterInput) {
     const passwordHash = await hash(input.password);
+    const orgId = randomUUID();
+    const orgName = input.orgName?.trim() || `${input.name} 的工作台`;
 
     try {
-      return await this.prisma.user.create({
-        data: {
-          email: input.email,
-          passwordHash,
-          name: input.name,
-        },
-        select: PUBLIC_USER_FIELDS,
+      return await this.prisma.$transaction(async (tx) => {
+        // users 表没有 RLS（用户跨组织存在，没有单一 org_id 可隔离），直接写
+        const user = await tx.user.create({
+          data: {
+            email: input.email,
+            passwordHash,
+            name: input.name,
+          },
+          select: PUBLIC_USER_FIELDS,
+        });
+
+        await tx.$executeRaw`select set_config('app.org_id', ${orgId}, true)`;
+
+        await tx.organization.create({
+          data: { id: orgId, name: orgName, slug: buildOrgSlug() },
+        });
+
+        // 建组织的人就是 owner；status 直接 active，自助注册不需要「邀请-接受」这一步
+        await tx.membership.create({
+          data: {
+            orgId,
+            userId: user.id,
+            role: 'owner',
+            status: 'active',
+            joinedAt: new Date(),
+          },
+        });
+
+        return user;
       });
     } catch (error) {
-      // 邮箱唯一约束冲突是业务问题，不是服务故障：必须是 409，不能落到 500
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      // 邮箱唯一约束冲突是业务问题，不是服务故障：必须是 409，不能落到 500。
+      // slug 撞车（随机 12 位十六进制）理论上不会发生，真撞了就当故障抛出去。
+      if (isUniqueViolationOn(error, 'email')) {
         throw new AppError('COMMON_CONFLICT', '邮箱已被注册');
       }
       throw error;

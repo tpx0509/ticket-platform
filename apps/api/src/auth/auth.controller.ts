@@ -30,7 +30,11 @@ export class AuthController {
 
   /** POST /api/v1/auth/register —— @Post 默认 201，不用额外指定 */
   @Post('register')
-  @ApiOperation({ summary: '注册', description: '返回 201；邮箱已存在返回 409' })
+  @ApiOperation({
+    summary: '注册',
+    description:
+      '同时创建组织并把注册者设为 owner，返回 201；邮箱已存在返回 409。注册成功不会自动登录，前端需要再调一次 login 拿 token。',
+  })
   @ApiBody({
     schema: {
       type: 'object',
@@ -40,6 +44,13 @@ export class AuthController {
         email: { type: 'string', format: 'email', example: 'zhangsan@example.com' },
         password: { type: 'string', minLength: 8, maxLength: 128, example: 'secret123' },
         name: { type: 'string', minLength: 1, maxLength: 50, example: '张三' },
+        orgName: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 50,
+          description: '组织名，不填则默认「{name} 的工作台」',
+          example: '云启科技',
+        },
       },
     },
   })

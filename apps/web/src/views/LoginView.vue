@@ -112,6 +112,11 @@ async function submit(): Promise<void> {
           <div><code>user01@example.com</code> / <code>DevPassw0rd!</code> — 云启 owner</div>
           <div><code>user03@example.com</code> / <code>DevPassw0rd!</code> — 云启 agent</div>
         </div>
+
+        <div class="switch">
+          还没有账号？
+          <router-link to="/register">注册一个，会顺手建好工作台</router-link>
+        </div>
       </div>
     </section>
   </div>
@@ -230,6 +235,18 @@ async function submit(): Promise<void> {
   margin-bottom: 4px;
   color: var(--el-text-color-regular);
   font-weight: 500;
+}
+
+.switch {
+  margin-top: 18px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.switch a {
+  color: var(--el-color-primary);
+  text-decoration: none;
 }
 
 code {

@@ -6,6 +6,7 @@ import type {
   ListQuery,
   LoginResult,
   OrgMembership,
+  RegisterBody,
   TicketDetail,
   TicketListResult,
   User,
@@ -35,6 +36,18 @@ function toQuery(q: ListQuery): Query {
 }
 
 export const authApi = {
+  /**
+   * 注册。auth: false —— 注册时手上还没有 token，
+   * 带上 Authorization 反而会让 client 在 401 时去走刷新逻辑。
+   */
+  register(body: RegisterBody): Promise<User> {
+    return http.send<User>('/auth/register', {
+      method: 'POST',
+      body,
+      auth: false,
+    })
+  },
+
   login(email: string, password: string): Promise<LoginResult> {
     // auth: false —— 登录接口自己就是 401 的来源，不能触发刷新
     return http.send<LoginResult>('/auth/login', {
