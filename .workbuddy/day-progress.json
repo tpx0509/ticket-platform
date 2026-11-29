@@ -1,5 +1,5 @@
 {
-  "last_completed": 19,
+  "last_completed": 20,
   "days": {
     "2": {
       "date": "2026-11-03",
@@ -123,6 +123,11 @@
       "title": "正式上线 + 压测",
       "commits": ["7294acb", "a6d32d2"],
       "wallpaper": "day-20.png"
+    },
+    "20": {
+      "date": "2026-11-29",
+      "title": "LLM API 基础",
+      "commits": ["fd36b0a"]
     }
   }
 }
