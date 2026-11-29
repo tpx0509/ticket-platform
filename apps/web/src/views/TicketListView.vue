@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { MagicStick, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -183,7 +183,10 @@ watch(
           <span v-if="mode === 'cursor'">（cursor 模式不数总数）</span>
         </p>
       </div>
-      <el-button type="primary" :icon="Plus" @click="createOpen = true">新建工单</el-button>
+      <div class="head-actions">
+        <el-button :icon="MagicStick" @click="router.push({ name: 'ai' })">AI 助手</el-button>
+        <el-button type="primary" :icon="Plus" @click="createOpen = true">新建工单</el-button>
+      </div>
     </div>
 
     <!-- 筛选区 -->

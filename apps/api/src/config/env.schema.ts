@@ -45,8 +45,9 @@ export const envSchema = z
 
     LLM_BASE_URL: z.string().regex(/^https?:\/\/\S+$/, '必须是 http(s) 地址'),
     LLM_API_KEY: z.string().optional(),
-    LLM_CHAT_MODEL: z.string().default('deepseek-chat'),
-    LLM_FAST_MODEL: z.string().default('deepseek-chat'),
+    // 模型名要和 ai/pricing.ts 的价目表对得上，否则算出的费用会是 0
+    LLM_CHAT_MODEL: z.string().default('deepseek-flash'),
+    LLM_FAST_MODEL: z.string().default('deepseek-flash'),
     LLM_EMBED_MODEL: z.string().default('text-embedding-v3'),
     LLM_EMBED_DIM: intFromEnv(1024, 1),
     LLM_TIMEOUT_MS: intFromEnv(60_000, 1_000),

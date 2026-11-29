@@ -67,10 +67,12 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-chat}
-      LLM_FAST_MODEL: ${LLM_FAST_MODEL:-deepseek-chat}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-flash}
+      LLM_FAST_MODEL: ${LLM_FAST_MODEL:-deepseek-flash}
       LLM_EMBED_MODEL: ${LLM_EMBED_MODEL:-text-embedding-v3}
       LLM_EMBED_DIM: ${LLM_EMBED_DIM:-1024}
+      # 流式对话的整体超时。模型慢的时候前端有 60 秒兜底，别让连接悬着
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-60000}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       # 上传目录指向卷挂载点，不写进容器可写层：容器重建后附件还在
       STORAGE_LOCAL_DIR: /data/uploads

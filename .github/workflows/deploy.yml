@@ -151,6 +151,19 @@ jobs:
 
             docker compose ps
 
+            # nginx 的配置文件是软链到仓库里的，git pull 就已经把磁盘上的文件换了，
+            # 但 nginx 只在启动和 reload 时读一次 —— 不 reload，改了等于没改。
+            #
+            # 先 -t 校验再 reload：配置写错了如果直接 reload，nginx 会继续用旧配置
+            # 运行（不会挂），但你会以为它生效了。先校验，不通过就明确报出来。
+            if sudo -n nginx -t 2>/dev/null; then
+              sudo -n systemctl reload nginx
+              echo "nginx 已 reload 新配置"
+            else
+              echo "::warning::nginx -t 未通过（或当前用户无免密 sudo），配置未生效"
+              sudo -n nginx -t || true
+            fi
+
             # 冒烟：容器起来 ≠ 能接流量（探针 404、证书不对、Nginx 没 reload 都会 502）。
             # 从公网打一次真实域名，比只看 compose ps 有意义。
             # 重建瞬间可能有短暂 502，所以重试而不是一次判死。

@@ -267,3 +267,42 @@ export async function downloadFile(path: string): Promise<{ blob: Blob; fileName
 }
 
 export const http = { send, sendWithMeta, buildUrl, BASE }
+
+/**
+ * 流式请求（SSE）。
+ *
+ * 不能复用 send()：它一律 `await res.json()`，等于要求服务端先把整个响应用完 ——
+ * 对 text/event-stream 会直接抛解析错误，而且再快也是「一次性蹦完」，白做流式。
+ *
+ * 这里只负责把 Response 原样交出去，怎么切帧由调用方决定（见 api/ai.ts）。
+ * 401 的刷新重试仍然复用同一套单飞逻辑，避免开着页面等 token 过期时直接跳登录。
+ */
+export async function streamRequest(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  allowRetry = true,
+): Promise<Response> {
+  const token = tokenStore.get()
+  const res = await fetch(buildUrl(path), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      // 明确要流：部分网关会按 Accept 决定是否缓冲
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    credentials: 'include',
+    signal,
+  })
+
+  if (res.status === 401 && allowRetry) {
+    const fresh = await refreshAccessToken()
+    if (fresh) return streamRequest(path, body, signal, false)
+    forceLogin()
+    throw await toApiError(res)
+  }
+  if (!res.ok) throw await toApiError(res)
+  return res
+}

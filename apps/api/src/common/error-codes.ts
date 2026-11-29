@@ -20,6 +20,11 @@ export const ERROR_CODES = {
   ATTACHMENT_NOT_FOUND: { status: 404, message: '附件不存在' },
   ATTACHMENT_FILE_REQUIRED: { status: 400, message: '未收到文件，请用 file 字段上传' },
   ATTACHMENT_TYPE_NOT_ALLOWED: { status: 400, message: '不支持的文件类型' },
+
+  // AI 域。502 是「上游模型服务出问题」，503 是「我们自己没配好」——
+  // 两者分开，出故障时一眼能看出该改配置还是该等上游恢复
+  AI_NOT_CONFIGURED: { status: 503, message: 'AI 功能未配置' },
+  AI_UPSTREAM_FAILED: { status: 502, message: '模型服务调用失败' },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

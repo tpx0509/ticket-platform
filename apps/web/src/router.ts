@@ -34,6 +34,12 @@ const router = createRouter({
       component: () => import('./views/TicketDetailView.vue'),
       props: true,
     },
+    /** D20 的产物：流式对话页。独立路由，不嵌在工单详情里 —— 它是一个演示场，不是业务功能 */
+    {
+      path: '/ai',
+      name: 'ai',
+      component: () => import('./views/AiChatView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/tickets' },
   ],
 })

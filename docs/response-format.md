@@ -77,7 +77,20 @@
 | 状态冲突（重复、非法流转） | 409 / 422 | `TICKET_INVALID_TRANSITION` |
 | 限流 | 429 | `COMMON_RATE_LIMITED` |
 | 未预期的服务端错误 | 500 | `COMMON_INTERNAL` |
-| 上游依赖故障 | 502 / 504 | `AI_UPSTREAM_TIMEOUT` |
+| 上游依赖故障 | 502 / 504 | `AI_UPSTREAM_FAILED`、`AI_UPSTREAM_TIMEOUT` |
+| 功能未配置 | 503 | `AI_NOT_CONFIGURED`（服务端没配 LLM_API_KEY） |
+
+## 例外：SSE 流式响应
+
+只有一个接口**不走信封**：`POST /orgs/:orgId/ai/chat`。
+
+信封的前提是「服务端先有一个完整对象，再序列化出去」。流式在协议层就相反 —— 响应是一个边生成边追加的字节流，攒成完整 JSON 再发等于放弃流式。所以：
+
+- 成功时 `Content-Type: text/event-stream`，每帧 `data: {...}`，帧内自带 `type` 区分 `thinking / delta / done / error`；
+- 流中出错（HTTP 200 已经发出去了，状态码改不了）只能推一帧 `{"type":"error"}`；
+- **流还没开始**就失败（未配置 key、上游 402）仍返回标准错误信封，前端按 `Content-Type` 区分两者。
+
+细节见 [ai-chat.md](./ai-chat.md)。
 
 ## 安全边界
 
