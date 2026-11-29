@@ -1,5 +1,5 @@
 {
-  "last_completed": 18,
+  "last_completed": 19,
   "days": {
     "2": {
       "date": "2026-11-03",
@@ -117,6 +117,12 @@
       "title": "运维基本功",
       "commits": ["d40f15c", "68b6645", "da12fe8", "6523ad6", "87292b2", "7d74ac9", "b151c7b"],
       "wallpaper": "day-19.png"
+    },
+    "19": {
+      "date": "2026-11-29",
+      "title": "正式上线 + 压测",
+      "commits": ["7294acb", "a6d32d2"],
+      "wallpaper": "day-20.png"
     }
   }
 }
