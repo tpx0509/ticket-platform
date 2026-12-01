@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
 import { RateLimitGuard } from '../common/rate-limit.guard';
+import { AiAgentService } from './ai.agent';
 import { AiController } from './ai.controller';
 import { AiService } from './ai.service';
 
@@ -10,6 +11,6 @@ import { AiService } from './ai.service';
   imports: [AuthModule],
   controllers: [AiController],
   // PrismaModule / RedisModule 都是 @Global，不用在这里 import
-  providers: [AiService, RateLimitGuard],
+  providers: [AiService, AiAgentService, RateLimitGuard],
 })
 export class AiModule {}

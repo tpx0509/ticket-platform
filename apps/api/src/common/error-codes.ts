@@ -25,6 +25,9 @@ export const ERROR_CODES = {
   // 两者分开，出故障时一眼能看出该改配置还是该等上游恢复
   AI_NOT_CONFIGURED: { status: 503, message: 'AI 功能未配置' },
   AI_UPSTREAM_FAILED: { status: 502, message: '模型服务调用失败' },
+  // 504 而不是 502：坏网关和「等太久」是两种故障，
+  // 前者要换上游，后者要放宽超时或缩短任务，运维看状态码就该能分辨。
+  AI_UPSTREAM_TIMEOUT: { status: 504, message: '模型服务响应超时' },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

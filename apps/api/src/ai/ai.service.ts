@@ -5,6 +5,7 @@ import { AppError } from '../common/error-codes';
 import { PrismaService } from '../infra/prisma/prisma.service';
 import type { ChatEvent, ChatRequest } from './ai.schema';
 import { estimateCostMicros } from './pricing';
+import { readSseData, summarize } from './sse';
 
 /** 上游返回的 usage 结构，只取我们计费需要的字段 */
 interface UpstreamUsage {
@@ -90,9 +91,11 @@ export class AiService {
 
       if (!upstream.ok || !upstream.body) {
         const raw = await upstream.text().catch(() => '');
+        // 摘要只算一次：summarize 内部要 JSON.parse，别在模板里调两遍
+        const detail = summarize(raw);
         throw new AppError(
           'AI_UPSTREAM_FAILED',
-          `模型服务返回 ${upstream.status}${summarize(raw) ? `：${summarize(raw)}` : ''}`,
+          `模型服务返回 ${upstream.status}${detail ? `：${detail}` : ''}`,
         );
       }
 
@@ -187,57 +190,4 @@ export class AiService {
       latencyMs,
     });
   }
-}
-
-/**
- * 从上游字节流里按行解析 SSE，只把 data 段吐出来。
- *
- * 三个容易写错的地方：
- *   1. 分块边界不保证落在行尾。一个 JSON 被切成两个 TCP 包是常态，
- *      必须保留半行（carry），不能每块都当完整行解析。
- *   2. SSE 用空行分隔事件，但 OpenAI 兼容实现一律是「一行 data 一个事件」，
- *      这里按行处理即可（注释行以 `:` 开头，直接丢）。
- *   3. TextDecoder 要 streaming 模式，否则一个汉字被切断会解出乱码。
- */
-async function* readSseData(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let carry = '';
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      carry += decoder.decode(value, { stream: true });
-
-      const lines = carry.split('\n');
-      // 最后一段可能是半行，留到下一轮
-      carry = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith(':')) continue;
-        if (!trimmed.startsWith('data:')) continue;
-        yield trimmed.slice(5).trim();
-      }
-    }
-
-    // 流结束时残留的最后一行（正常不会触发，兜底）
-    const tail = (carry + decoder.decode()).trim();
-    if (tail.startsWith('data:')) yield tail.slice(5).trim();
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-/** 上游错误体可能是 JSON 也可能是 HTML，取一段可读的文本就行 */
-function summarize(raw: string): string {
-  if (!raw) return '';
-  try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string } };
-    if (parsed.error?.message) return parsed.error.message.slice(0, 200);
-  } catch {
-    /* 不是 JSON，走下面的截断 */
-  }
-  return raw.replace(/\s+/g, ' ').slice(0, 200);
 }
