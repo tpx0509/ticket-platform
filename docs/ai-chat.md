@@ -229,6 +229,31 @@ flowchart TD
 一次 agent 请求只落**一条** `ai_runs`，把各轮 token 加总（按轮记账会让账目碎成一片，查不出「一次提问花了多少」）。
 `kind` 仍是 `ask`，`rounds` 不上库 —— 需要时看日志或前端展示。
 
+## 前端：流式渲染两个必踩的坑
+
+**一、`push` 进去的原始对象，改了不生效**
+
+```ts
+const reply = { role: 'assistant', content: '', pending: true }  // 原始对象
+bubbles.value.push(reply)        // 数组里的元素被 Vue 包成了 Proxy
+reply.content += frame.text      // ✗ 改的是 target，绕过了 Proxy，不会触发重渲染
+```
+
+现象极具迷惑性：数据一帧一帧都到了，但页面一动不动，直到 `finally` 里
+`sending.value = false` 这种别的 ref 变化才整体刷一次 —— 看起来就是「一下子全蹦出来」，
+很容易误判成 nginx 缓冲或后端没做流式。正确做法是用 `reactive()` 造那一条：
+
+```ts
+const reply = reactive<Bubble>({ ... });  // 之后改 reply.content 打得到 Proxy
+bubbles.value.push(reply);
+```
+
+**二、system 提示词要跟模式一起换**
+
+普通问答的 system 写着「你只能看到当前对话，看不到数据库」，agent 模式必须换成
+「涉及数据先调工具、禁止编数字」。两句混用的后果是模型手里握着工具却回答「我查不到」，
+或者干脆凭空报数字 —— 工具描述再准确也救不回来。
+
 ## 验收
 
 ```bash
