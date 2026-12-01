@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Back, Delete, Promotion, VideoPause } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { streamAgent, streamChat, type ChatFrame, type ChatMessage } from '@/api/ai'
@@ -112,7 +112,17 @@ async function send(): Promise<void> {
   history.push({ role: 'user', content: text })
 
   bubbles.value.push({ role: 'user', content: text, thinking: '', steps: [] })
-  const reply: Bubble = { role: 'assistant', content: '', thinking: '', steps: [], pending: true }
+  // 必须用 reactive 造这一条：push 进 ref 数组的「原始对象」会被代理包一层，
+  // 但 push 之后我们手里这个变量仍指向原始对象，改它等于改 target、绕过 proxy，
+  // 依赖收集不到 → 流式 delta 一个个到达，页面一次都不重渲染，
+  // 直到 finally 里 sending.value=false 才整体刷出来，表现就是「一下子全蹦出来」。
+  const reply = reactive<Bubble>({
+    role: 'assistant',
+    content: '',
+    thinking: '',
+    steps: [],
+    pending: true,
+  })
   bubbles.value.push(reply)
   input.value = ''
   sending.value = true
