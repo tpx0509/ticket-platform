@@ -40,6 +40,12 @@ const router = createRouter({
       name: 'ai',
       component: () => import('./views/AiChatView.vue'),
     },
+    /** D22：知识库。展示的是检索命中了什么，不是模型回答了什么 */
+    {
+      path: '/kb',
+      name: 'kb',
+      component: () => import('./views/KnowledgeView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/tickets' },
   ],
 })

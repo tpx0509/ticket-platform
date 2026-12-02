@@ -260,86 +260,117 @@ closed    → open
 
 ---
 
-## 知识库 `/orgs/:orgId/kb/articles`
+## 知识库 `/orgs/:orgId/ai`
 
-| 方法 | 路径 | 权限 |
-|---|---|---|
-| GET | `/orgs/:orgId/kb/articles` | 成员 |
-| POST | `/orgs/:orgId/kb/articles` | admin |
-| GET | `/orgs/:orgId/kb/articles/:id` | 成员 |
-| PATCH | `/orgs/:orgId/kb/articles/:id` | admin |
-| DELETE | `/orgs/:orgId/kb/articles/:id` | admin |
-| POST | `/orgs/:orgId/kb/articles/:id/index` | admin |
+> 状态注记（D22）：在线的文章 CRUD、异步索引任务（`POST /kb/articles/:id/index` + `202 Job`）**没有实现**。当前语料直接用脚本灌仓库里的 `docs/`（`pnpm kb:ingest`），写操作只开了一个 admin 灌库接口。设计稿里的那套文章管理留到以后再说，接口契约以本表为准。
 
-`POST .../index` 投递异步任务，立即返回 `202`：
-
-```jsonc
-{ "data": { "jobId": "uuid", "status": "queued" } }
-```
-
-索引是异步的：切块 + 调用 embedding 接口是秒级到分钟级的操作，同步做会把 HTTP 连接挂死，且失败后无法重试。
-
----
-
-## 模型能力 `/orgs/:orgId/ai`
-
-| 方法 | 路径 | 说明 | 响应 |
+| 方法 | 路径 | 权限 | 限流 |
 |---|---|---|---|
-| POST | `/ai/classify` | 给标题正文打分类与优先级建议 | JSON |
-| POST | `/ai/suggest` | 基于知识库检索生成回复建议 | `text/event-stream` |
-| POST | `/ai/ask` | 自然语言统计查询，模型自主调用工具 | `text/event-stream` |
+| POST | `/ai/search` | 成员 | 30 / 分钟 |
+| GET | `/ai/kb/stats` | 成员 | 默认 |
+| POST | `/ai/kb/ingest` | owner / admin | 2 / 分钟 |
 
-`POST /ai/classify`
+`POST /ai/search`
 
 ```jsonc
-// 请求
-{ "subject": "导出报表报错", "description": "点击导出后 500" }
+// 请求（minScore、topK 都可省）
+{ "question": "prisma 迁移怎么回滚", "topK": 5, "minScore": 0.4 }
 // 响应
 {
   "data": {
-    "category": "bug",
-    "priority": "high",
-    "confidence": 0.87,
-    "model": "deepseek-chat",
-    "costMicros": 120
+    "question": "prisma 迁移怎么回滚",
+    "model": "text-embedding-v4",
+    "hits": [
+      {
+        "chunkId": "uuid",
+        "articleId": "uuid",
+        "title": "SQL 基础与查询规范",
+        "sourcePath": "docs/sql-basics.md",
+        "seq": 97,
+        "content": "〔SQL 基础与查询规范 / 十三、迁移 / 迁移没有自动回滚〕Prisma 只往前走……",
+        "score": 0.866
+      }
+    ],
+    "tokens": 12,
+    "ms": 317
   }
 }
 ```
 
-模型输出必须过 schema 校验，字段缺失或取值越界一律视为失败，降级为"不给出建议"，不把脏数据写进工单。
+`score` 是 `1 - 余弦距离`，1 表示完全同向。**`minScore` 默认 0.4 不是可选项**：向量检索只会「取最近的 K 个」，不设门槛时问「鸡蛋炒面」也能返回 5 条 0.2x 的垃圾。低于门槛的段落直接丢弃，所以 `hits` 可以是空数组——这是一个正常结果，不是错误。
 
-`POST /ai/suggest`
+未配置 `EMBED_API_KEY` 时返回 `503`，而不是发一个必然 401 的请求。
 
-```jsonc
-// 请求
-{ "ticketId": "uuid", "tone": "professional" }
-```
+`GET /ai/kb/stats` → `{ articles, chunks, embedded, lastIndexedAt }`。`embedded < chunks` 说明灌库中途失败过，重跑脚本即可（幂等）。
 
-SSE 事件序列：
-
-```
-event: sources
-data: [{"articleId":"uuid","title":"导出失败排查","score":0.78}]
-
-event: delta
-data: {"text":"根据"}
-
-event: delta
-data: {"text":"知识库..."}
-
-event: done
-data: {"messageId":"uuid","usage":{"promptTokens":1200,"completionTokens":180}}
-```
-
-`event: sources` 先于正文发出——用户先看到依据，再看答案，信任度完全不同。前端断开连接时服务端必须中止上游请求，否则继续烧钱。
-
-`POST /ai/ask`
+`POST /ai/kb/ingest`
 
 ```jsonc
-{ "question": "这周哪个分类的工单最多" }
+{
+  "documents": [{ "path": "docs/rag.md", "title": "知识库与 RAG", "content": "# ..." }],
+  "status": "published"
+}
 ```
 
-同样的 SSE 结构，中间会夹 `event: tool_call` 与 `event: tool_result`，用于前端展示"模型正在查询"，避免长时间无反馈。
+按 `path` 幂等：内容没变整篇跳过（不重复花 embedding 费用），变了则重建该篇的块并重新向量化。单篇上限 20 万字符、单批 40 篇 / 合计 100 万字符。仓库里的 `apps/api/scripts/ingest-docs.ts` 调的就是这套逻辑。
+
+---
+
+## 对话与 Agent `/orgs/:orgId/ai`
+
+| 方法 | 路径 | 权限 | 限流 | 响应 |
+|---|---|---|---|---|
+| POST | `/ai/chat` | owner / admin / agent | 10 / 分钟 | `text/event-stream` |
+| POST | `/ai/agent` | owner / admin / agent | 5 / 分钟 | `text/event-stream` |
+| GET | `/ai/tools` | 成员 | 默认 | JSON |
+
+> 状态注记（D20/D21）：设计稿里的 `/ai/classify`（给工单打分类）与 `/ai/suggest`（写回复建议）**没有实现**。v1 先做了「能聊」和「能查库」两件事，其余等真有需求再说。
+
+`POST /ai/chat` 与 `POST /ai/agent` 请求体相同：
+
+```jsonc
+{
+  "messages": [
+    { "role": "system", "content": "你是工单系统的助手" },
+    { "role": "user", "content": "这周新增了多少工单" }
+  ],
+  "model": "deepseek-flash",  // 可选，白名单内
+  "temperature": 0.3,         // 可选，0–2
+  "maxTokens": 1024,          // 可选，上限 4096
+  "maxRounds": 3              // 仅 agent，1–8，默认 5
+}
+```
+
+`messages` 只允许 `system|user|assistant`，最多 24 条、单条 8000 字。`tool` 角色由服务端内部拼装，客户端传了会 400——伪造的 `tool_call_id` 对不上，上游必然拒绝。
+
+响应是 SSE，但**帧名不是 `event:`**，而是每帧一行 `data: {...}` 的 JSON，靠 `type` 字段区分：
+
+```
+data: {"type":"thinking","text":"先查一下本周工单"}
+
+data: {"type":"tool_call","round":1,"id":"call_1","name":"ticket_stats","args":{"metric":"new_tickets","days":7}}
+
+data: {"type":"tool_result","round":1,"id":"call_1","name":"ticket_stats","ok":true,"ms":25,"preview":"count=12"}
+
+data: {"type":"delta","text":"本周新增"}
+
+data: {"type":"done","runId":"uuid","model":"deepseek-flash","promptTokens":1200,"completionTokens":180,"cacheHitTokens":0,"costMicros":1788,"latencyMs":3587,"rounds":2}
+```
+
+| 帧 | 说明 |
+|---|---|
+| `thinking` | 模型的推理内容（部分模型才有）。前端显示成灰字，不混进正文 |
+| `delta` | 正文增量，直接 append |
+| `tool_call` | 模型决定调白名单工具。`args` 已解析成功；解析失败不发这帧 |
+| `tool_result` | 工具执行完。`ok=false` 时 `preview` 是错误原因（错误回填给模型，不让整个请求失败） |
+| `done` | 一次请求的总账：token、花费（微元）、耗时、agent 的轮数 |
+| `error` | `{ "type":"error","code":"AI_UPSTREAM_TIMEOUT","message":"..." }`，收到即流结束 |
+
+前端断开连接时服务端会中止上游请求，否则继续烧钱。agent 的知识库检索就是普通工具 `search_docs`，一轮里可以并行调多个。
+
+`GET /ai/tools` 返回白名单工具（名称、描述、参数 schema）。工具是**固定查询 + zod 校验**，不接受自由 SQL：拼错一次就能删库，也绕不过 `org_id` 隔离。
+
+对话和检索都会记账：一次请求写一条 `ai_runs`，多轮的 token 相加。3 轮 agent 的 prompt token 约等于单轮的 3 倍——每轮都要重发全量 messages，这是 agent 贵的根本原因。
 
 ---
 

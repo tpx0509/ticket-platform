@@ -69,8 +69,15 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-flash}
       LLM_FAST_MODEL: ${LLM_FAST_MODEL:-deepseek-flash}
-      LLM_EMBED_MODEL: ${LLM_EMBED_MODEL:-text-embedding-v3}
-      LLM_EMBED_DIM: ${LLM_EMBED_DIM:-1024}
+      # 向量化走另一家厂商（DeepSeek 没有 embedding 接口），所以是独立配置。
+      # 这些值必须与 .env 一致，否则容器里查不到向量服务。
+      EMBED_BASE_URL: ${EMBED_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      EMBED_API_KEY: ${EMBED_API_KEY:-}
+      EMBED_MODEL: ${EMBED_MODEL:-text-embedding-v4}
+      EMBED_DIM: ${EMBED_DIM:-1024}
+      EMBED_BATCH_SIZE: ${EMBED_BATCH_SIZE:-10}
+      EMBED_TIMEOUT_MS: ${EMBED_TIMEOUT_MS:-30000}
+      EMBED_QUERY_TIMEOUT_MS: ${EMBED_QUERY_TIMEOUT_MS:-6000}
       # 流式对话的整体超时。模型慢的时候前端有 60 秒兜底，别让连接悬着
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-60000}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}

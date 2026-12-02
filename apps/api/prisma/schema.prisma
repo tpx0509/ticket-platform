@@ -224,6 +224,11 @@ model KbArticle {
   id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orgId     String    @map("org_id") @db.Uuid
   title     String
+  // 来源标识：仓库里的相对路径（docs/rag.md）或外部 URL。
+  // 灌库靠它做幂等 —— 同一篇文档重跑只更新，不会灌出两份；
+  // 检索结果也要靠它告诉用户「答案出自哪个文件」。
+  // 可空：手工在后台创建的文章没有来源。
+  sourcePath String?  @map("source_path")
   content   String
   status    String    @default("draft")
   authorId  String    @map("author_id") @db.Uuid
@@ -235,6 +240,9 @@ model KbArticle {
   author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
   chunks       KbChunk[]
 
+  // 同一组织内来源唯一：重复灌同一篇会撞这个约束，而不是悄悄多一份。
+  // source_path 为 NULL 的行不参与冲突（SQL 里 NULL 不等于 NULL），正合需要。
+  @@unique([orgId, sourcePath])
   @@index([orgId, status, updatedAt(sort: Desc)])
   @@map("kb_articles")
 }

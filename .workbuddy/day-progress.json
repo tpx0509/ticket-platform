@@ -1,5 +1,5 @@
 {
-  "last_completed": 20,
+  "last_completed": 21,
   "days": {
     "2": {
       "date": "2026-11-03",
@@ -61,19 +61,27 @@
     "9": {
       "date": "2026-11-10",
       "title": "框架起步",
-      "commits": ["369a916"],
+      "commits": [
+        "369a916"
+      ],
       "wallpaper": null
     },
     "10": {
       "date": "2026-11-17",
       "title": "校验与错误处理",
-      "commits": ["1452784"],
+      "commits": [
+        "1452784"
+      ],
       "wallpaper": null
     },
     "11": {
       "date": "2026-11-18",
       "title": "鉴权（上）",
-      "commits": ["cbdd813", "eda456b", "fe2e89a"],
+      "commits": [
+        "cbdd813",
+        "eda456b",
+        "fe2e89a"
+      ],
       "wallpaper": "day-12.png"
     },
     "12": {
@@ -85,49 +93,92 @@
     "13": {
       "date": "2026-11-19",
       "title": "工程细节",
-      "commits": ["714656d", "74671d1", "170a37c"],
+      "commits": [
+        "714656d",
+        "74671d1",
+        "170a37c"
+      ],
       "wallpaper": null
     },
     "14": {
       "date": "2026-11-20",
       "title": "测试与文档",
-      "commits": ["741db27", "3f46046", "1fa82f0", "4a76168"],
+      "commits": [
+        "741db27",
+        "3f46046",
+        "1fa82f0",
+        "4a76168"
+      ],
       "wallpaper": null
     },
     "15": {
       "date": "2026-11-20",
       "title": "Docker",
-      "commits": ["08619e6"],
+      "commits": [
+        "08619e6"
+      ],
       "wallpaper": "day-16.png"
     },
     "16": {
       "date": "2026-11-21",
       "title": "Linux 与服务器",
-      "commits": ["666aed8"],
+      "commits": [
+        "666aed8"
+      ],
       "wallpaper": "day-17.png"
     },
     "17": {
       "date": "2026-11-21",
       "title": "Nginx + HTTPS + CI/CD",
-      "commits": ["88870ba", "23a1fcb", "d3583dc", "27f8a28", "d10999c", "db87c5e", "7acd10e"],
+      "commits": [
+        "88870ba",
+        "23a1fcb",
+        "d3583dc",
+        "27f8a28",
+        "d10999c",
+        "db87c5e",
+        "7acd10e"
+      ],
       "wallpaper": "day-18.png"
     },
     "18": {
       "date": "2026-11-22",
       "title": "运维基本功",
-      "commits": ["d40f15c", "68b6645", "da12fe8", "6523ad6", "87292b2", "7d74ac9", "b151c7b"],
+      "commits": [
+        "d40f15c",
+        "68b6645",
+        "da12fe8",
+        "6523ad6",
+        "87292b2",
+        "7d74ac9",
+        "b151c7b"
+      ],
       "wallpaper": "day-19.png"
     },
     "19": {
       "date": "2026-11-29",
       "title": "正式上线 + 压测",
-      "commits": ["7294acb", "a6d32d2"],
+      "commits": [
+        "7294acb",
+        "a6d32d2"
+      ],
       "wallpaper": "day-20.png"
     },
     "20": {
       "date": "2026-11-29",
       "title": "LLM API 基础",
-      "commits": ["fd36b0a"]
+      "commits": [
+        "fd36b0a"
+      ]
+    },
+    "21": {
+      "date": "2026-12-01",
+      "title": "tool calling + 手写 agent loop",
+      "commits": [
+        "fb5ff0f",
+        "e0ff911",
+        "86e3c23"
+      ]
     }
   }
 }

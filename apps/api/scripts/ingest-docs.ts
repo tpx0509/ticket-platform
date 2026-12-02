@@ -1,0 +1,220 @@
+import 'reflect-metadata';
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { PrismaPg } from '@prisma/adapter-pg';
+
+import { chunkMarkdown } from '../src/ai/chunking';
+import { EmbeddingService } from '../src/ai/embedding';
+import { RagService } from '../src/ai/rag.service';
+import { ConfigService } from '../src/config/config.service';
+import { loadEnv } from '../src/config/load-env';
+import { PrismaClient } from '../src/generated/prisma/client';
+import { PrismaService } from '../src/infra/prisma/prisma.service';
+
+/**
+ * 把仓库里的 Markdown 灌进知识库。
+ *
+ *   pnpm kb:ingest -- --org yunqi                 # 灌 docs/ 下全部
+ *   pnpm kb:ingest -- --org yunqi --dry-run       # 只切块、不花钱
+ *   pnpm kb:ingest -- --org yunqi --only ai-chat  # 只灌名字含 ai-chat 的文件
+ *
+ * 为什么用 tsx 脚本而不是纯 REST：灌库是运维动作，要能进 CI、能 SSH 上去执行，
+ * 而且脚本能直接复用 Nest 容器里的 RagService —— 走 HTTP 的话还得先有个 token。
+ * 复用的是同一份切块与 embedding 逻辑，不是另写一遍。
+ */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REPO_ROOT = path.resolve(__dirname, '../../..');
+
+interface Args {
+  org: string;
+  dir: string;
+  status: 'draft' | 'published';
+  dryRun: boolean;
+  only: string | null;
+  reset: boolean;
+}
+
+/** 取 `--name value` 形式的参数值 */
+function getArg(argv: string[], name: string): string | undefined {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+}
+
+function parseArgs(argv: string[]): Args {
+  const org = getArg(argv, 'org');
+  if (!org) {
+    throw new Error('缺少 --org（组织 slug 或 uuid），例如 --org yunqi');
+  }
+
+  return {
+    org,
+    dir: path.resolve(REPO_ROOT, getArg(argv, 'dir') ?? 'docs'),
+    status: getArg(argv, 'status') === 'draft' ? 'draft' : 'published',
+    dryRun: argv.includes('--dry-run'),
+    only: getArg(argv, 'only') ?? null,
+    reset: argv.includes('--reset'),
+  };
+}
+
+/** 递归收集 Markdown；深度限制在 3 层，避免误把 node_modules 扫进来 */
+function collectMarkdown(dir: string, depth = 0): string[] {
+  if (depth > 3 || !fs.existsSync(dir)) return [];
+  const files: string[] = [];
+
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...collectMarkdown(full, depth + 1));
+    else if (entry.isFile() && entry.name.endsWith('.md')) files.push(full);
+  }
+  return files;
+}
+
+function titleOf(file: string, content: string): string {
+  const heading = /^#\s+(.+)$/m.exec(content)?.[1]?.trim();
+  return heading ?? path.basename(file, '.md');
+}
+
+/**
+ * slug → uuid。
+ *
+ * 应用连接用的是受限角色，organizations 表上 RLS 是 FORCE 的，
+ * 没有 app.org_id / app.user_id 就一行都看不到 —— 而这里恰恰还不知道 org_id。
+ * 所以借迁移用的 owner 连接串查这一次，查完立刻断开，不参与后续写入。
+ */
+async function resolveOrgId(slugOrId: string): Promise<string> {
+  if (UUID_RE.test(slugOrId)) return slugOrId;
+
+  const url = process.env.DATABASE_URL_MIGRATE?.trim() || process.env.DATABASE_URL;
+  if (!url) throw new Error('缺少 DATABASE_URL_MIGRATE / DATABASE_URL');
+
+  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  try {
+    const rows = await client.$queryRaw<{ id: string }[]>`
+      select id from organizations where slug = ${slugOrId} limit 1
+    `;
+    if (!rows[0]) throw new Error(`找不到 slug 为 ${slugOrId} 的组织`);
+    return rows[0].id;
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+async function main(): Promise<void> {
+  loadEnv();
+  const args = parseArgs(process.argv.slice(2));
+
+  const files = collectMarkdown(args.dir).filter(
+    (file) => !args.only || file.includes(args.only),
+  );
+  if (files.length === 0) {
+    throw new Error(`${args.dir} 下没有找到 Markdown 文件`);
+  }
+
+  const documents = files.map((file) => {
+    const content = fs.readFileSync(file, 'utf8');
+    return {
+      path: path.relative(REPO_ROOT, file).split(path.sep).join('/'),
+      title: titleOf(file, content),
+      content,
+    };
+  });
+
+  // 干跑：只验证切块，不打任何网络请求，不花一分钱
+  if (args.dryRun) {
+    let totalChunks = 0;
+    let totalTokens = 0;
+    for (const doc of documents) {
+      const chunks = chunkMarkdown(doc.content);
+      const tokens = chunks.reduce((sum, chunk) => sum + chunk.tokenCount, 0);
+      totalChunks += chunks.length;
+      totalTokens += tokens;
+      console.log(
+        `${doc.path.padEnd(34)} ${String(doc.content.length).padStart(7)} 字  ` +
+          `${String(chunks.length).padStart(3)} 块  ~${tokens} tokens`,
+      );
+    }
+    console.log(
+      `\n合计 ${documents.length} 篇 / ${totalChunks} 块 / ~${totalTokens} tokens` +
+        `（embedding 约 ¥${((totalTokens * 0.5) / 1_000_000).toFixed(6)}）`,
+    );
+    return;
+  }
+
+  const orgId = await resolveOrgId(args.org);
+
+  /**
+   * 直接 new 依赖，不走 Nest 容器。
+   *
+   * tsx 用 esbuild 转译，**不生成 design:paramtypes 元数据**（esbuild 不支持
+   * emitDecoratorMetadata），Nest 的构造函数注入在脚本里会全部拿到 undefined。
+   * 这不是配置问题，是工具链限制。CLI 本来也不需要整个模块图，手动装配更直接。
+   */
+  const config = new ConfigService();
+  const prisma = new PrismaService(config);
+  const rag = new RagService(prisma, new EmbeddingService(config));
+
+  try {
+    await prisma.$connect();
+
+    const embedding = new EmbeddingService(config);
+    if (!embedding.configured) {
+      throw new Error('未配置 EMBED_API_KEY，无法灌库。请先在 .env 里补上向量服务的 key');
+    }
+
+    console.log(
+      `灌库开始：org=${args.org}(${orgId}) 文档=${documents.length} ` +
+        `模型=${embedding.model} 维度=${embedding.dim}\n`,
+    );
+
+    /**
+     * --reset 是给「换 embedding 模型」用的。
+     *
+     * 不同模型产出的向量不可比，库里旧向量必须全部作废 —— 但增量灌库只会更新
+     * 内容变了的文档，没变的会整篇跳过，于是新旧向量混在一张表里。
+     * 这时候唯一正确的做法是清空重灌，没有折中方案。
+     *
+     * 只删 kb_articles，kb_chunks 由外键级联删除。必须显式传 --reset 才执行，
+     * 默认永远不做破坏性操作。
+     */
+    if (args.reset) {
+      const removed = await prisma.withTenant(orgId, (tx) =>
+        tx.kbArticle.deleteMany({ where: { orgId } }),
+      );
+      console.log(`已清空旧知识库：${removed.count} 篇文档（块随之级联删除）\n`);
+    }
+
+    const summary = await rag.ingest(orgId, documents, { status: args.status });
+
+    for (const doc of summary.documents) {
+      const status = doc.skipped ? '跳过（内容未变）' : `${doc.chunks} 块`;
+      console.log(`  ${doc.path.padEnd(34)} ${status}`);
+    }
+
+    console.log(
+      `\n完成：${summary.chunks} 块，${summary.tokens} tokens，` +
+        `约 ¥${(summary.costMicros / 1_000_000).toFixed(6)}，用时 ${summary.ms}ms`,
+    );
+
+    // --query 让脚本自带验证：灌完立刻问一句，看命中的是不是该命中的
+    const question = getArg(process.argv.slice(2), 'query');
+    if (question) {
+      const result = await rag.search(orgId, question, 5);
+      console.log(`\n检索「${question}」（${result.ms}ms，${result.hits.length} 条）`);
+      for (const hit of result.hits) {
+        console.log(`  ${hit.score.toFixed(3)}  ${hit.sourcePath ?? hit.title} #${hit.seq}`);
+        console.log(`         ${hit.content.replace(/\n/g, ' ').slice(0, 90)}…`);
+      }
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(`\n灌库失败：${(error as Error).message}`);
+  process.exitCode = 1;
+});

@@ -6,6 +6,9 @@ import { PrismaService } from '../infra/prisma/prisma.service';
 import type { ChatEvent, ChatMessage, ChatRequest } from './ai.schema';
 import { findTool, toolDefinitionsForModel } from './ai.tools';
 import { estimateCostMicros } from './pricing';
+// 不能写成 import type：Nest 靠 design:paramtypes 里的构造函数引用做注入，
+// 类型导入会在编译后被抹掉，运行时就变成「第 3 个参数是 undefined」。
+import { RagService } from './rag.service';
 import { readSseData, summarize } from './sse';
 
 /** 上游消息的形状。比 ChatMessage 多两种：带 tool_calls 的 assistant，和 role=tool 的结果 */
@@ -56,6 +59,7 @@ export class AiAgentService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly rag: RagService,
   ) {}
 
   async run(
@@ -455,7 +459,7 @@ export class AiAgentService {
     const startedAt = Date.now();
     try {
       if (!tool) throw new Error(`未知工具 ${call.name}`);
-      const result = await tool.execute({ orgId, prisma: this.prisma }, parsed);
+      const result = await tool.execute({ orgId, prisma: this.prisma, rag: this.rag }, parsed);
       const ms = Date.now() - startedAt;
       const content = JSON.stringify(result).slice(0, TOOL_RESULT_LIMIT);
 

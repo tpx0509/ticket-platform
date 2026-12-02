@@ -40,7 +40,8 @@
     "setup": "pnpm install && pnpm prisma:generate",
     "lint": "pnpm -r --if-present lint",
     "build": "pnpm -r --if-present build",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "kb:ingest": "pnpm --filter @ticket/api kb:ingest"
   },
   "devDependencies": {
     "pg": "^8.23.1"

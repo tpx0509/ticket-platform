@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { PrismaService } from '../infra/prisma/prisma.service';
+import { DEFAULT_MIN_SCORE, type RagService } from './rag.service';
 
 /**
  * agent 能用的工具集。
@@ -17,10 +18,11 @@ import { PrismaService } from '../infra/prisma/prisma.service';
  * 要加新能力就加新工具，不要加一个「万能 SQL 工具」。
  */
 
-/** 工具执行时的上下文：orgId 决定数据边界，prisma 提供租户连接 */
+/** 工具执行时的上下文：orgId 决定数据边界，prisma 提供租户连接，rag 提供知识库检索 */
 export interface ToolContext {
   orgId: string;
   prisma: PrismaService;
+  rag: RagService;
 }
 
 /**
@@ -52,6 +54,14 @@ const findArgs = z
     keyword: z.string().min(1).max(50).optional(),
     days: z.number().int().min(1).max(365).optional(),
     limit: z.number().int().min(1).max(20).optional(),
+  })
+  .strict();
+
+const searchDocsArgs = z
+  .object({
+    /** 用自然语言描述要找什么，不要把整段问题原样抄进来 */
+    query: z.string().min(1).max(200),
+    topK: z.number().int().min(1).max(8).optional(),
   })
   .strict();
 
@@ -161,6 +171,58 @@ const TOOLS: ToolSpec[] = [
       );
 
       return { count: rows.length, tickets: rows };
+    },
+  },
+  {
+    name: 'search_docs',
+    description:
+      '在组织知识库里做语义检索，检索的是内部文档、处理手册、SOP 这类文字资料。' +
+      '用户问「这种情况该怎么处理」「流程是什么」「文档里怎么说」「有没有相关规定」时用它。' +
+      '它不能查工单数量、不能查统计数字 —— 那些用 ticket_stats / find_tickets。' +
+      '返回的每条结果都带出处（source 与 section），回答时必须把这些出处写出来。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['query'],
+      properties: {
+        query: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 200,
+          description: '要检索的内容，用一句描述性的话，比如「打印机连不上怎么排查」',
+        },
+        topK: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 8,
+          description: '返回几段，默认 4。问题很窄时调小，避免给模型塞无关段落',
+        },
+      },
+    },
+    execute: async (ctx, rawArgs) => {
+      const args = searchDocsArgs.parse(rawArgs);
+      // 门槛和 HTTP 接口一致：不设的话，「库里没这回事」会返回一堆 0.2 分的
+      // 无关段落，模型拿到就会照着编步骤 —— 这是 RAG 最典型的翻车方式。
+      const result = await ctx.rag.search(ctx.orgId, args.query, args.topK ?? 4, {
+        minScore: DEFAULT_MIN_SCORE,
+      });
+
+      return {
+        query: args.query,
+        count: result.hits.length,
+        // 只回填 400 字：工具结果整体还有 2000 字上限，塞满全文会把其他段落挤掉
+        hits: result.hits.map((hit) => ({
+          source: hit.sourcePath ?? hit.title,
+          section: hit.content.split('\n')[0],
+          seq: hit.seq,
+          score: Number(hit.score.toFixed(3)),
+          content: hit.content.slice(0, 400),
+        })),
+        note:
+          result.hits.length > 0
+            ? '回答时请注明出处（source 与 section）。只根据这些内容作答，不要补充文档里没有的步骤。'
+            : '知识库里没有相关内容。请如实告诉用户没有查到，不要编造步骤或来源。',
+      };
     },
   },
 ];

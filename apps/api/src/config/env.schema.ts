@@ -48,9 +48,32 @@ export const envSchema = z
     // 模型名要和 ai/pricing.ts 的价目表对得上，否则算出的费用会是 0
     LLM_CHAT_MODEL: z.string().default('deepseek-flash'),
     LLM_FAST_MODEL: z.string().default('deepseek-flash'),
-    LLM_EMBED_MODEL: z.string().default('text-embedding-v3'),
-    LLM_EMBED_DIM: intFromEnv(1024, 1),
     LLM_TIMEOUT_MS: intFromEnv(60_000, 1_000),
+
+    // ---------------------------------------------------------------- embedding
+    // 为什么单独一套配置而不复用 LLM_*：DeepSeek 只做对话，没有 /embeddings 接口。
+    // 硬要共用一个 base_url 的话，换对话模型就会顺手把向量模型打断，
+    // 而两者绑定的东西完全不同 —— 对话模型可以随时换，embedding 模型一换，
+    // 库里已有的向量全部作废（不同模型的向量空间不可比），必须整库重灌。
+    //
+    // 默认接阿里云百炼（DashScope）的 OpenAI 兼容模式：
+    // 国内直连、按量计费、text-embedding-v4 支持指定 1024 维。
+    EMBED_BASE_URL: z.string().regex(/^https?:\/\/\S+$/, '必须是 http(s) 地址')
+      .default('https://dashscope.aliyuncs.com/compatible-mode/v1'),
+    EMBED_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+    EMBED_MODEL: z.string().default('text-embedding-v4'),
+    // 必须和 kb_chunks.embedding 的列宽 vector(1024) 一致。
+    // 不一致时检索不会报错，只会「查什么都差不多」—— 所以 embedding 客户端
+    // 会逐条校验返回维度，对不上直接抛错，宁可灌库失败也不要灌进一库垃圾。
+    EMBED_DIM: intFromEnv(1024, 64, 4096),
+    // DashScope 单次最多 10 条文本，超出直接 400。可调是为了换别家时不用改代码。
+    EMBED_BATCH_SIZE: intFromEnv(10, 1, 128),
+    // 灌库用：一篇文档几十批，单批慢一点不影响体感，给足 30s 免得白白重试。
+    EMBED_TIMEOUT_MS: intFromEnv(30_000, 1_000),
+    // 检索用：用户在页面上等结果，一条问句只发一次请求。上游偶发卡住时
+    // 30s 太久了 —— 实测有过「吃满 30s 超时再重试 1.4s 成功」、用户感知 31s 的情况。
+    // 检索侧单独压到 6s，最多重试 1 次，最坏 ~12s 也能给用户一个明确结果。
+    EMBED_QUERY_TIMEOUT_MS: intFromEnv(6_000, 1_000),
 
     STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
     STORAGE_LOCAL_DIR: z.string().default('.data/uploads'),

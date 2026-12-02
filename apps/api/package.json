@@ -15,7 +15,8 @@
     "prisma:studio": "prisma studio",
     "db:seed": "prisma db seed",
     "db:bootstrap": "tsx prisma/bootstrap.ts",
-    "db:reset": "prisma migrate reset --force"
+    "db:reset": "prisma migrate reset --force",
+    "kb:ingest": "tsx scripts/ingest-docs.ts"
   },
   "dependencies": {
     "@nestjs/common": "12.3.2",

@@ -47,6 +47,8 @@ async function handleSwitchOrg(value: unknown): Promise<void> {
 
       <nav class="nav">
         <RouterLink :to="{ name: 'tickets' }" class="nav-link">工单</RouterLink>
+        <RouterLink :to="{ name: 'kb' }" class="nav-link">知识库</RouterLink>
+        <RouterLink :to="{ name: 'ai' }" class="nav-link">AI 助手</RouterLink>
       </nav>
 
       <div class="topbar-right">
