@@ -274,11 +274,11 @@ closed    → open
 
 ```jsonc
 // 请求（minScore、topK 都可省）
-{ "question": "prisma 迁移怎么回滚", "topK": 5, "minScore": 0.4 }
+{ "question": "创建工单要不要带幂等键", "topK": 5, "minScore": 0.4 }
 // 响应
 {
   "data": {
-    "question": "prisma 迁移怎么回滚",
+    "question": "创建工单要不要带幂等键",
     "model": "text-embedding-v4",
     "hits": [
       {

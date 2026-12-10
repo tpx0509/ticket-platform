@@ -1,0 +1,102 @@
+[
+  {
+    "id": "q01",
+    "question": "登录拿到的 token 很快就失效了，是不是有 bug",
+    "expect": ["docs/adr/0003-auth-jwt-with-refresh.md"]
+  },
+  {
+    "id": "q02",
+    "question": "两家公司共用一个数据库，怎么确保互相看不到对方的工单",
+    "expect": ["docs/adr/0002-multi-tenancy-row-level.md"]
+  },
+  {
+    "id": "q03",
+    "question": "状态字段为什么不直接用数据库自带的枚举类型",
+    "expect": ["docs/adr/0005-text-check-over-citext-and-enum.md"]
+  },
+  {
+    "id": "q04",
+    "question": "前后端放在一个仓库里，为什么部署还要分两套",
+    "expect": ["docs/adr/0001-monorepo-and-backend-separation.md"]
+  },
+  {
+    "id": "q05",
+    "question": "什么时候该用 ORM，什么时候该自己手写 SQL",
+    "expect": ["docs/adr/0004-orm-strategy.md"]
+  },
+  {
+    "id": "q06",
+    "question": "线上的迁移执行到一半失败了，能自动回滚吗",
+    "expect": ["docs/sql-basics.md"]
+  },
+  {
+    "id": "q07",
+    "question": "数据翻到很后面越来越慢，有什么优化办法",
+    "expect": ["docs/sql-basics.md"]
+  },
+  {
+    "id": "q08",
+    "question": "明明建了索引，查询还是全表扫描，一般是什么原因",
+    "expect": ["docs/sql-basics.md"]
+  },
+  {
+    "id": "q09",
+    "question": "两个人同时改一条工单，后保存的会把前面的改动覆盖掉吗",
+    "expect": ["docs/sql-basics.md"]
+  },
+  {
+    "id": "q10",
+    "question": "接口报错的时候返回的 JSON 长什么样",
+    "expect": ["docs/response-format.md"]
+  },
+  {
+    "id": "q11",
+    "question": "列表接口的分页参数怎么传，游标是什么",
+    "expect": ["docs/api-v1.md"]
+  },
+  {
+    "id": "q12",
+    "question": "用户手快点了两次提交，怎么保证只创建一条工单",
+    "expect": ["docs/api-v1.md", "docs/sql-basics.md"]
+  },
+  {
+    "id": "q13",
+    "question": "AI 助手会不会一直调用工具停不下来",
+    "expect": ["docs/ai-chat.md"]
+  },
+  {
+    "id": "q14",
+    "question": "页面上的文字一个字一个字出现，这个效果是怎么做的",
+    "expect": ["docs/ai-chat.md"]
+  },
+  {
+    "id": "q15",
+    "question": "很长的文档切成小块时，相邻两块要不要重叠一段",
+    "expect": ["docs/rag.md"]
+  },
+  {
+    "id": "q16",
+    "question": "搜出来的内容和问题完全无关，怎么把这种结果过滤掉",
+    "expect": ["docs/rag.md"]
+  },
+  {
+    "id": "q17",
+    "question": "换一个向量模型，之前灌进去的向量还能接着用吗",
+    "expect": ["docs/rag.md"]
+  },
+  {
+    "id": "q18",
+    "question": "压测最高撑到多少并发，响应时间有多慢",
+    "expect": ["docs/loadtest-report.md"]
+  },
+  {
+    "id": "q19",
+    "question": "换了台新电脑，怎么把本地开发环境跑起来",
+    "expect": ["docs/dev-setup.md"]
+  },
+  {
+    "id": "q20",
+    "question": "工单、用户、组织这几张表是怎么关联的",
+    "expect": ["docs/erd.md"]
+  }
+]

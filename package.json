@@ -41,7 +41,8 @@
     "lint": "pnpm -r --if-present lint",
     "build": "pnpm -r --if-present build",
     "test": "pnpm -r --if-present test",
-    "kb:ingest": "pnpm --filter @ticket/api kb:ingest"
+    "kb:ingest": "pnpm --filter @ticket/api kb:ingest",
+    "kb:eval": "pnpm --filter @ticket/api kb:eval"
   },
   "devDependencies": {
     "pg": "^8.23.1"
