@@ -93,6 +93,21 @@ pnpm kb:ingest -- --org yunqi --query "死循环怎么防"   # 灌完立刻检�
 
 脚本直接 `new` 依赖，不走 Nest 容器 —— tsx 用 esbuild 转译，**不生成 `design:paramtypes`**，构造函数注入在脚本里会全部拿到 `undefined`。这不是配置问题，是工具链限制。
 
+### 往线上灌
+
+生产镜像是 `pnpm deploy --prod`，既没有 tsx 也没有 `scripts/`，这个脚本在服务器上跑不了。所以加了 `--remote`：本机读文件，按 HTTP 调 `POST /ai/kb/ingest`，切块与向量化都在服务端做。
+
+```bash
+# token 是管理员的 access token（15 分钟有效，够跑完一批）
+pnpm kb:ingest -- --org yunqi --remote https://api.xin2win.top --token <jwt>
+# 或者先 export KB_TOKEN=<jwt>，命令行里就不出现 token
+```
+
+两个坑：
+
+- **请求体上限**：服务端单批最多 40 篇 / 100 万字符（中文约 3MB），而 Express 默认只收 100kb。已在 `app.setup.ts` 里把 json 上限调到 4mb（nginx 是 12m），并有回归测试 `request-body-limit.e2e-spec.ts` 盯着。若再降到默认值，灌库会在进 controller 之前 413。
+- **`--reset` 不能远程用**：服务端没有「清空知识库」接口，这是故意的。要清库只能在有数据库权限的地方操作。
+
 ---
 
 ## 检索：`<=>` 是什么，score 怎么读

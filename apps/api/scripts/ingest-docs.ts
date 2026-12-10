@@ -7,7 +7,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { chunkMarkdown } from '../src/ai/chunking';
 import { EmbeddingService } from '../src/ai/embedding';
-import { RagService } from '../src/ai/rag.service';
+import { RagService, type IngestDocument } from '../src/ai/rag.service';
 import { ConfigService } from '../src/config/config.service';
 import { loadEnv } from '../src/config/load-env';
 import { PrismaClient } from '../src/generated/prisma/client';
@@ -19,10 +19,16 @@ import { PrismaService } from '../src/infra/prisma/prisma.service';
  *   pnpm kb:ingest -- --org yunqi                 # 灌 docs/ 下全部
  *   pnpm kb:ingest -- --org yunqi --dry-run       # 只切块、不花钱
  *   pnpm kb:ingest -- --org yunqi --only ai-chat  # 只灌名字含 ai-chat 的文件
+ *   pnpm kb:ingest -- --org yunqi --remote https://api.xin2win.top
+ *                                                 # 灌线上：走 HTTP，不连数据库
  *
  * 为什么用 tsx 脚本而不是纯 REST：灌库是运维动作，要能进 CI、能 SSH 上去执行，
  * 而且脚本能直接复用 Nest 容器里的 RagService —— 走 HTTP 的话还得先有个 token。
  * 复用的是同一份切块与 embedding 逻辑，不是另写一遍。
+ *
+ * 但线上跑不了这个脚本：生产镜像是 `pnpm deploy --prod`，既没有 tsx 也没有
+ * scripts/ 目录。所以给了 `--remote`：本机读文件、按 HTTP 调 /ai/kb/ingest，
+ * 切块与向量化在服务端做。token 用 --token 传，或读环境变量 KB_TOKEN。
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,6 +41,9 @@ interface Args {
   dryRun: boolean;
   only: string | null;
   reset: boolean;
+  /** 有值就走 HTTP，值是 API 根地址，如 https://api.xin2win.top */
+  remote: string | null;
+  token: string | null;
 }
 
 /** 取 `--name value` 形式的参数值 */
@@ -56,6 +65,8 @@ function parseArgs(argv: string[]): Args {
     dryRun: argv.includes('--dry-run'),
     only: getArg(argv, 'only') ?? null,
     reset: argv.includes('--reset'),
+    remote: getArg(argv, 'remote') ?? null,
+    token: getArg(argv, 'token') ?? process.env.KB_TOKEN ?? null,
   };
 }
 
@@ -76,6 +87,105 @@ function collectMarkdown(dir: string, depth = 0): string[] {
 function titleOf(file: string, content: string): string {
   const heading = /^#\s+(.+)$/m.exec(content)?.[1]?.trim();
   return heading ?? path.basename(file, '.md');
+}
+
+/**
+ * 线上灌库：本机读文件，按 HTTP 调 `POST /ai/kb/ingest`。
+ *
+ * 切块和向量化都在服务端做，所以本机只需要 EMBED 之外的登录凭据。
+ * token 用管理员的 access token（15 分钟有效，够跑完一批；过期就重新登录拿一个）。
+ */
+async function pushRemote(args: Args, documents: IngestDocument[]): Promise<void> {
+  if (!args.token) {
+    throw new Error('--remote 需要登录 token：传 --token <jwt>，或先 export KB_TOKEN=<jwt>');
+  }
+  if (args.reset) {
+    // 服务端没有「清空知识库」接口，这是故意的：删数据不该能一条 HTTP 就完成
+    throw new Error('--remote 不支持 --reset；要清库请在服务器上用 --reset 跑本地脚本，或手工删 kb_articles');
+  }
+
+  const api = `${(args.remote as string).replace(/\/+$/, '')}/api/v1`;
+  const headers = {
+    Authorization: `Bearer ${args.token}`,
+    'Content-Type': 'application/json',
+  };
+
+  // 路由里要的是 orgId（uuid），这里把 slug 换掉；顺便验证 token 还没过期
+  const orgsRes = await fetch(`${api}/orgs`, { headers });
+  if (!orgsRes.ok) {
+    throw new Error(`拉取组织列表失败：HTTP ${orgsRes.status} ${(await orgsRes.text()).slice(0, 200)}`);
+  }
+  const orgs = ((await orgsRes.json()) as { data?: { id: string; slug: string; name: string }[] })
+    .data ?? [];
+  const org = orgs.find((item) => item.id === args.org || item.slug === args.org);
+  if (!org) {
+    throw new Error(
+      `当前账号不属于组织 ${args.org}（可用：${orgs.map((item) => item.slug).join(', ') || '无'}）`,
+    );
+  }
+
+  // 服务端单批上限 40 篇 / 100 万字符，这里按同样的边界切，避免整批被 400
+  const batches = splitBatches(documents);
+  console.log(
+    `线上灌库：${api} org=${org.name}(${org.id}) ` +
+      `文档=${documents.length} 分 ${batches.length} 批\n`,
+  );
+
+  let chunks = 0;
+  let tokens = 0;
+  let costMicros = 0;
+
+  for (const [index, batch] of batches.entries()) {
+    const res = await fetch(`${api}/orgs/${org.id}/ai/kb/ingest`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ documents: batch, status: args.status }),
+    });
+    if (!res.ok) {
+      throw new Error(`第 ${index + 1} 批失败：HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
+    }
+
+    const { data } = (await res.json()) as {
+      data: {
+        chunks: number;
+        tokens: number;
+        costMicros: number;
+        documents: { path: string; chunks: number; skipped: boolean }[];
+      };
+    };
+
+    for (const doc of data.documents) {
+      console.log(`  ${doc.path.padEnd(40)} ${doc.skipped ? '跳过（内容未变）' : `${doc.chunks} 块`}`);
+    }
+    chunks += data.chunks;
+    tokens += data.tokens;
+    costMicros += data.costMicros;
+  }
+
+  console.log(`\n完成：${chunks} 块，${tokens} tokens，约 ¥${(costMicros / 1_000_000).toFixed(6)}`);
+}
+
+/** 按服务端的两个上限切批：一次最多 40 篇、合计不超过 100 万字符 */
+function splitBatches(
+  documents: IngestDocument[],
+  maxDocs = 40,
+  maxChars = 1_000_000,
+): IngestDocument[][] {
+  const batches: IngestDocument[][] = [];
+  let current: IngestDocument[] = [];
+  let chars = 0;
+
+  for (const doc of documents) {
+    if (current.length >= maxDocs || chars + doc.content.length > maxChars) {
+      batches.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(doc);
+    chars += doc.content.length;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
 }
 
 /**
@@ -141,6 +251,12 @@ async function main(): Promise<void> {
       `\n合计 ${documents.length} 篇 / ${totalChunks} 块 / ~${totalTokens} tokens` +
         `（embedding 约 ¥${((totalTokens * 0.5) / 1_000_000).toFixed(6)}）`,
     );
+    return;
+  }
+
+  // 线上：走 HTTP，本机不连数据库（生产库也不该对本机开放）
+  if (args.remote) {
+    await pushRemote(args, documents);
     return;
   }
 

@@ -312,7 +312,7 @@ closed    → open
 }
 ```
 
-按 `path` 幂等：内容没变整篇跳过（不重复花 embedding 费用），变了则重建该篇的块并重新向量化。单篇上限 20 万字符、单批 40 篇 / 合计 100 万字符。仓库里的 `apps/api/scripts/ingest-docs.ts` 调的就是这套逻辑。
+按 `path` 幂等：内容没变整篇跳过（不重复花 embedding 费用），变了则重建该篇的块并重新向量化。单篇上限 20 万字符、单批 40 篇 / 合计 100 万字符（中文约 3MB），**HTTP 请求体上限 4MB**；超了要自己分批。仓库里的 `apps/api/scripts/ingest-docs.ts` 调的就是这套逻辑，加 `--remote` 可以直接灌线上（生产镜像里没有 tsx）。
 
 ---
 

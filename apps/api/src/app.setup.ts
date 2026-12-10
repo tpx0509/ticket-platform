@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 
 import { API_PREFIX } from './common/api-prefix';
@@ -63,6 +64,24 @@ export function configureApp(app: INestApplication, options: AppSetupOptions = {
   // cookie-parser 解析 Cookie 头，req.cookies 才能拿到 refresh token。
   // 不签名、不加密，只是把 "a=1; b=2" 拆成对象 —— 内容安全靠 httpOnly + 服务端校验，不靠这个中间件。
   app.use(cookieParser());
+
+  /**
+   * 请求体上限。
+   *
+   * Express 的默认值是 100kb，普通接口够用，但知识库灌库接口一次最多 40 篇
+   * Markdown、合计 100 万字符 —— 中文按 UTF-8 三字节算就是 3MB，
+   * 默认值会让请求在进 controller 之前就被 413 掉（错误码 COMMON_PAYLOAD_TOO_LARGE，
+   * 看起来像「文件太大」，实际是框架限制，很容易误判）。
+   *
+   * 放到 4mb：够一批文档 + JSON 结构开销，又远小于 nginx 的 client_max_body_size 12m，
+   * 不会出现「框架收下了、反代先拒了」这种更难查的错位。真正的内容上限
+   * 仍由 zod 校验兜底（单篇 20 万字符、单批 100 万字符），这里只是别让解析层先拦。
+   */
+  // useBodyParser 是 platform-express 特有的方法（INestApplication 上看不到），
+  // 所以先收窄类型。调用必须在 init/listen 之前，configureApp 正好跑在这个位置。
+  const parserApp = app as unknown as NestExpressApplication;
+  parserApp.useBodyParser('json', { limit: '4mb' });
+  parserApp.useBodyParser('urlencoded', { limit: '4mb', extended: true });
   // 必须第一个挂：后面的拦截器和控制器都依赖它写入的 requestId
   app.use(requestContextMiddleware);
 
