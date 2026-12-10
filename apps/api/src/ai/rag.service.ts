@@ -5,6 +5,7 @@ import { PrismaService } from '../infra/prisma/prisma.service';
 import { Prisma } from '../generated/prisma/client';
 import { chunkMarkdown, type TextChunk } from './chunking';
 import { EmbeddingService, embeddingCostMicros } from './embedding';
+import { RerankService, rerankCostMicros } from './rerank';
 
 /**
  * 知识库的写入与检索。
@@ -12,7 +13,7 @@ import { EmbeddingService, embeddingCostMicros } from './embedding';
  * 整体是标准 RAG 的离线 / 在线两段：
  *
  *   离线（ingest）：Markdown → 切块 → 批量 embedding → 存 kb_chunks（带 hnsw 索引）
- *   在线（search）：问题 → embedding → `<=>` 余弦距离取 topK → 带出处返回
+ *   在线（search）：问题 → embedding → `<=>` 余弦距离召回候选 → rerank 精排 → 带出处返回
  *
  * 几处刻意的设计：
  *
@@ -28,12 +29,15 @@ import { EmbeddingService, embeddingCostMicros } from './embedding';
  * 3. **检索一定带 org_id**。RLS 在数据库层兜底，SQL 里再写一遍不是冗余：
  *    hnsw 索引的过滤发生在扫描之后，明确写出 org_id 能让规划器先缩小范围，
  *    也避免「关掉 RLS 做性能测试」时把别的租户数据检出来。
+ *
+ * 4. **精排是可选增强，不是必经之路**。没配 key、开了超时、上游 5xx，
+ *    一律降级回向量排序并继续返回结果 —— 检索是读路径，缺一条结果比整个查不了更糟。
  */
 
 export type DocStatus = 'draft' | 'published' | 'archived';
 
 /**
- * 默认相关性门槛（余弦相似度）。
+ * 默认相关性门槛（余弦相似度），只在**没有精排**时使用。
  *
  * 为什么必须有这个值：向量检索是「取最近的 K 个邻居」，不是「取够像的 K 个」。
  * 库里 273 块，问「鸡蛋炒面」照样能排出一个第一名——只是分数只有 0.2x。
@@ -41,6 +45,9 @@ export type DocStatus = 'draft' | 'published' | 'archived';
  *
  * 0.4 是实测出来的：无关问句落在 0.20–0.34，相关问句在 0.56 以上，
  * 中间有一段明显的空档。取空档中间偏下，宁可多留一点模糊命中。
+ *
+ * 精排开着的时候用 RERANK_MIN_SCORE —— rerank 的分数尺度完全不同，
+ * 套用这个 0.4 会误杀一大片（详细数字见 docs/rag.md 的评估章节）。
  */
 export const DEFAULT_MIN_SCORE = 0.4;
 
@@ -80,15 +87,27 @@ export interface SearchHit {
   sourcePath: string | null;
   seq: number;
   content: string;
-  /** 余弦相似度，1 表示完全同向。经验上中文短句 0.5 以上就算相关 */
+  /**
+   * 最终排序分数。
+   * 精排成功时是 rerank 的相关性分（尺度与余弦不同），
+   * 降级/关闭精排时是余弦相似度（1 表示完全同向）。
+   */
   score: number;
+  /** 向量阶段的余弦相似度，精排后保留下来用于排查（没精排时为 undefined） */
+  vectorScore?: number;
 }
 
 export interface SearchResult {
   question: string;
   model: string;
   hits: SearchHit[];
+  /** 这次是否真的过了精排（没 key、超时降级时为 false） */
+  reranked: boolean;
+  /** 送去精排的候选条数 = 向量召回了多少条，没精排时等于 hits 的召回上限 */
+  candidates: number;
   tokens: number;
+  /** 精排消耗的 token，没走精排为 0 */
+  rerankTokens: number;
   ms: number;
 }
 
@@ -106,6 +125,7 @@ export class RagService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly embedding: EmbeddingService,
+    private readonly rerank: RerankService,
   ) {}
 
   /**
@@ -170,7 +190,13 @@ export class RagService {
     // 全部文档都是「内容没变、跳过」时不记账：
     // 没花钱却写一条 0 token 的 embed 记录，只会让账单里全是噪声。
     if (tokens > 0) {
-      await this.recordRun(orgId, summary, null);
+      await this.recordRun(orgId, {
+        kind: 'embed',
+        model: this.embedding.model,
+        tokens,
+        costMicros: summary.costMicros,
+        ms: summary.ms,
+      }, null);
     }
     this.logger.log(
       `灌库完成 org=${orgId} 文档=${results.length} 块=${summary.chunks} ` +
@@ -181,21 +207,30 @@ export class RagService {
   }
 
   /**
-   * 语义检索。返回的 content 已含标题路径前缀，可直接拼进 prompt。
+   * 语义检索 + 精排。返回的 content 已含标题路径前缀，可直接拼进 prompt。
+   *
+   * 两段式：向量召回 pool 条候选（只求不漏），再交给 rerank 重排取 topK（求排序准）。
+   * options.rerank 传 false 可以单次绕过精排，用于对比效果。
    */
   async search(
     orgId: string,
     question: string,
     topK = 5,
-    options: { minScore?: number } = {},
+    options: { minScore?: number; rerank?: boolean } = {},
   ): Promise<SearchResult> {
     const started = Date.now();
+
+    // 精排开着就多召回一批候选。pool 取 max(topK, candidates)：
+    // topK 比候选数还大时（比如 --top-k 30），只召回 20 条会凭空少给结果。
+    const useRerank = (options.rerank ?? true) && this.rerank.configured;
+    const pool = useRerank ? Math.max(topK, this.rerank.candidates) : topK;
+
     // 检索走 embedQuery：短超时（EMBED_QUERY_TIMEOUT_MS）、只重试一次。
     // 灌库的 30s 超时在这里会把「慢一点」放大成「点了没反应」。
     const embedded = await this.embedding.embedQuery(question);
     const vector = toVectorLiteral(embedded.vectors[0] as number[]);
 
-    const hits = await this.prisma.withTenant(orgId, (tx) =>
+    const rows = await this.prisma.withTenant(orgId, (tx) =>
       tx.$queryRaw<SearchHit[]>(Prisma.sql`
         select
           c.id            as "chunkId",
@@ -211,18 +246,67 @@ export class RagService {
           and a.status = 'published'
           and c.embedding is not null
         order by c.embedding <=> ${vector}::vector
-        limit ${topK}
+        limit ${pool}
       `),
     );
 
-    const filtered = options.minScore === undefined
-      ? hits
-      : hits.filter((hit) => Number(hit.score) >= options.minScore!);
+    // pg 的 float8 经驱动回来可能是字符串（大数保护），统一转成 number 再比较
+    const candidates: SearchHit[] = rows.map((row) => ({ ...row, score: Number(row.score) }));
+
+    let ranked = candidates;
+    let reranked = false;
+    let rerankTokens = 0;
+
+    // 只有一条候选就没必要精排：排序无从谈起，白花一次往返
+    if (useRerank && candidates.length > 1) {
+      const rerankStarted = Date.now();
+      try {
+        const result = await this.rerank.rerank(
+          question,
+          candidates.map((hit) => hit.content),
+          { topN: Math.min(topK, candidates.length) },
+        );
+        rerankTokens = result.tokens;
+        reranked = true;
+        // 按精排给的下标重排，并把余弦分数留在 vectorScore 里：
+        // 排查「为什么这条排第一」时，两个分数都要能看到
+        ranked = result.items.map((item) => {
+          const hit = candidates[item.index] as SearchHit;
+          return { ...hit, score: item.score, vectorScore: hit.score };
+        });
+
+        await this.recordRun(orgId, {
+          kind: 'rerank',
+          model: result.model,
+          tokens: result.tokens,
+          costMicros: rerankCostMicros(result.tokens),
+          ms: Date.now() - rerankStarted,
+        }, null);
+      } catch (error) {
+        // 降级而不是报错：向量排序的结果已经在手里，本来就是能用的。
+        // 精排只是「更准一点」，不该因为上游抖动让整个检索失败。
+        this.logger.warn(`精排失败，降级为向量排序：${(error as Error).message}`);
+        await this.recordRun(orgId, {
+          kind: 'rerank',
+          model: this.rerank.model,
+          tokens: 0,
+          costMicros: 0,
+          ms: Date.now() - rerankStarted,
+        }, (error as Error).message.slice(0, 200));
+      }
+    }
+
+    // 门槛跟着「实际用的排序方式」走：精排分数的尺度是 RERANK_MIN_SCORE，
+    // 降级回向量时必须换回余弦的 0.4，否则会放过一堆 0.2x 的无关段落。
+    const threshold = options.minScore ?? (reranked ? this.rerank.minScore : DEFAULT_MIN_SCORE);
+    const hits = ranked.filter((hit) => hit.score >= threshold);
 
     const ms = Date.now() - started;
     // 检索也要记账：每次只有十几到几十 token（约 ¥0.00002），
     // 但「花了多少」这件事必须完整，否则 ai_runs 的总额永远偏低。
     await this.recordRun(orgId, {
+      kind: 'embed',
+      model: embedded.model,
       tokens: embedded.tokens,
       costMicros: embeddingCostMicros(embedded.tokens),
       ms,
@@ -231,9 +315,11 @@ export class RagService {
     return {
       question,
       model: embedded.model,
-      // pg 的 float8 经驱动回来可能是字符串（大数保护），统一转成 number
-      hits: filtered.map((hit) => ({ ...hit, score: Number(hit.score) })),
+      hits,
+      reranked,
+      candidates: candidates.length,
       tokens: embedded.tokens,
+      rerankTokens,
       ms,
     };
   }
@@ -402,10 +488,21 @@ export class RagService {
     });
   }
 
-  /** 记一条 embed 类型的用量，灌库和检索共用，便于在 ai_runs 里统一看花费 */
+  /**
+   * 记一条用量。embed / rerank 共用，便于在 ai_runs 里按 kind 汇总花费。
+   *
+   * model 必须由调用方传：精排和向量是两个模型，写死 embedding 的模型名
+   * 会让账单里的 rerank 行看起来是向量调用，排查成本时完全对不上。
+   */
   private async recordRun(
     orgId: string,
-    usage: { tokens: number; costMicros: number; ms: number },
+    run: {
+      kind: 'embed' | 'rerank';
+      model: string;
+      tokens: number;
+      costMicros: number;
+      ms: number;
+    },
     error: string | null,
   ): Promise<void> {
     try {
@@ -413,20 +510,22 @@ export class RagService {
         tx.aiRun.create({
           data: {
             orgId,
-            kind: 'embed',
-            model: this.embedding.model,
-            status: error ? 'error' : 'success',
-            promptTokens: usage.tokens,
+            kind: run.kind,
+            model: run.model,
+            // 库里的 check 约束只允许 success / failed / timeout，
+            // 和对话接口保持一致：失败统一写 failed，原因放 error 字段
+            status: error ? 'failed' : 'success',
+            promptTokens: run.tokens,
             completionTokens: 0,
-            costMicros: usage.costMicros,
-            latencyMs: usage.ms,
+            costMicros: run.costMicros,
+            latencyMs: run.ms,
             error,
           },
         }),
       );
     } catch (recordError) {
       // 记账失败不能影响主流程：向量已经拿到/文档已经灌进去了，账少一条比请求失败好
-      this.logger.warn(`写入 embed 用量失败：${(recordError as Error).message}`);
+      this.logger.warn(`写入 ${run.kind} 用量失败：${(recordError as Error).message}`);
     }
   }
 }

@@ -7,6 +7,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { chunkMarkdown } from '../src/ai/chunking';
 import { EmbeddingService } from '../src/ai/embedding';
+import { RerankService } from '../src/ai/rerank';
 import { RagService, type IngestDocument } from '../src/ai/rag.service';
 import { ConfigService } from '../src/config/config.service';
 import { loadEnv } from '../src/config/load-env';
@@ -271,7 +272,8 @@ async function main(): Promise<void> {
    */
   const config = new ConfigService();
   const prisma = new PrismaService(config);
-  const rag = new RagService(prisma, new EmbeddingService(config));
+  // --query 验证检索时也会走精排；只是灌库的话 rerank 一次都不会被调用
+  const rag = new RagService(prisma, new EmbeddingService(config), new RerankService(config));
 
   try {
     await prisma.$connect();

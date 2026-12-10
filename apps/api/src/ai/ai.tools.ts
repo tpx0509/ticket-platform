@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { PrismaService } from '../infra/prisma/prisma.service';
-import { DEFAULT_MIN_SCORE, type RagService } from './rag.service';
+import type { RagService } from './rag.service';
 
 /**
  * agent 能用的工具集。
@@ -201,11 +201,10 @@ const TOOLS: ToolSpec[] = [
     },
     execute: async (ctx, rawArgs) => {
       const args = searchDocsArgs.parse(rawArgs);
-      // 门槛和 HTTP 接口一致：不设的话，「库里没这回事」会返回一堆 0.2 分的
-      // 无关段落，模型拿到就会照着编步骤 —— 这是 RAG 最典型的翻车方式。
-      const result = await ctx.rag.search(ctx.orgId, args.query, args.topK ?? 4, {
-        minScore: DEFAULT_MIN_SCORE,
-      });
+      // 门槛交给 RagService 决定，这里不传：走了精排要用精排尺度（0.5），
+      // 降级回向量才用余弦尺度（0.4）。在工具层写死任何一个数，
+      // 都会在另一种模式下变成「放进来一堆无关段落」—— 模型拿到就会照着编步骤。
+      const result = await ctx.rag.search(ctx.orgId, args.query, args.topK ?? 4);
 
       return {
         query: args.query,

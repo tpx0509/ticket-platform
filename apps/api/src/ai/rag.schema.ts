@@ -13,8 +13,11 @@ export const searchRequestSchema = z
   .object({
     question: z.string().trim().min(1, '问题不能为空').max(500, '问题超过 500 字'),
     topK: z.number().int().min(1).max(10).optional(),
-    // 低于这个余弦相似度的结果直接丢弃；传 0 = 不过滤（排查「为什么没命中」时用）
+    // 最终排序分数的门槛；不传则由服务端按「有没有走精排」选默认值
+    // （精排用 RERANK_MIN_SCORE，向量用 0.4 —— 两者尺度不同）
     minScore: z.number().min(0).max(1).optional(),
+    // 单次请求绕过精排，用于现场对比「加精排前后」的差别；不传跟随 RERANK_ENABLED
+    rerank: z.boolean().optional(),
   })
   .strict();
 

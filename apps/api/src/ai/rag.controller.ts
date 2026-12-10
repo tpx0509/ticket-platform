@@ -10,7 +10,6 @@ import { Roles } from '../common/roles.decorator';
 import { RolesGuard } from '../common/roles.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import {
-  DEFAULT_MIN_SCORE,
   RagService,
   type IngestSummary,
   type KbStats,
@@ -47,10 +46,11 @@ export class RagController {
   // 没有上限的接口迟早会被脚本当成免费搜索用
   @RateLimit({ limit: 30, windowSec: 60 })
   @ApiOperation({
-    summary: '知识库语义检索',
+    summary: '知识库语义检索（向量召回 + 精排）',
     description:
-      '把问题向量化后在 kb_chunks 里做余弦相似度检索，返回最相关的段落与出处。' +
-      '结果按相关度倒序，score 为 1 - 余弦距离（1 表示完全同向）。' +
+      '先用 embedding 在 kb_chunks 里按余弦相似度召回一批候选，再交给 rerank 精排取 topK。' +
+      '返回结果带出处；score 默认是精排分，reranked=false 时退化为余弦相似度。' +
+      '精排不可用（未配 key / 上游超时）会自动降级为纯向量排序，不返回错误。' +
       '这是 agent 里 search_docs 工具的同一套实现。',
   })
   @ApiBody({
@@ -61,6 +61,16 @@ export class RagController {
       properties: {
         question: { type: 'string', maxLength: 500 },
         topK: { type: 'integer', minimum: 1, maximum: 10, default: 5 },
+        minScore: {
+          type: 'number',
+          minimum: 0,
+          maximum: 1,
+          description: '最终排序分数的门槛，不传按默认值（精排 0.3 / 向量 0.4）',
+        },
+        rerank: {
+          type: 'boolean',
+          description: '传 false 可单次跳过精排，用于对比效果',
+        },
       },
     },
   })
@@ -71,8 +81,10 @@ export class RagController {
     @Body(new ZodValidationPipe(searchRequestSchema)) body: SearchRequest,
   ): Promise<SearchResult> {
     const result = await this.rag.search(orgId, body.question, body.topK ?? 5, {
-      // 不传就用默认门槛：宁可不给结果，也别把 0.2 分的段落当命中甩给用户
-      minScore: body.minScore ?? DEFAULT_MIN_SCORE,
+      // 不传就交给 service 选门槛：精排和向量的分数尺度不同，
+      // 在这里硬写 0.4 会让加了精排之后「什么都没了」
+      minScore: body.minScore,
+      rerank: body.rerank,
     });
     // 不自己包 { data }：全局 ResponseInterceptor 会统一加信封
     return result;

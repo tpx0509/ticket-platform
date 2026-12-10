@@ -104,7 +104,7 @@ onMounted(loadStats)
 
     <el-empty
       v-else-if="searched && hits.length === 0"
-      description="没有足够相关的内容（相似度都低于 0.4）。换一种说法，或确认这篇文档已经灌进库里"
+      description="没有足够相关的内容（相关度都低于门槛）。换一种说法，或确认这篇文档已经灌进库里"
     />
 
     <div v-for="hit in hits" :key="hit.chunkId" class="card hit">
@@ -113,7 +113,12 @@ onMounted(loadStats)
           <span class="source">{{ hit.sourcePath ?? hit.title }}</span>
           <span class="muted seq">#{{ hit.seq }}</span>
         </div>
-        <el-tag size="small" :type="hit.score > 0.5 ? 'success' : 'info'" effect="plain">
+        <el-tag
+          size="small"
+          :type="hit.score > 0.5 ? 'success' : 'info'"
+          effect="plain"
+          :title="hit.vectorScore === undefined ? '余弦相似度' : '精排相关度'"
+        >
           {{ formatScore(hit.score) }}
         </el-tag>
       </div>

@@ -273,8 +273,8 @@ closed    → open
 `POST /ai/search`
 
 ```jsonc
-// 请求（minScore、topK 都可省）
-{ "question": "创建工单要不要带幂等键", "topK": 5, "minScore": 0.4 }
+// 请求（字段都可省）
+{ "question": "创建工单要不要带幂等键", "topK": 5, "minScore": 0.5, "rerank": true }
 // 响应
 {
   "data": {
@@ -288,18 +288,31 @@ closed    → open
         "sourcePath": "docs/sql-basics.md",
         "seq": 97,
         "content": "〔SQL 基础与查询规范 / 十三、迁移 / 迁移没有自动回滚〕Prisma 只往前走……",
-        "score": 0.866
+        "score": 0.935,
+        "vectorScore": 0.712
       }
     ],
+    "reranked": true,
+    "candidates": 20,
     "tokens": 12,
-    "ms": 317
+    "rerankTokens": 1632,
+    "ms": 382
   }
 }
 ```
 
-`score` 是 `1 - 余弦距离`，1 表示完全同向。**`minScore` 默认 0.4 不是可选项**：向量检索只会「取最近的 K 个」，不设门槛时问「鸡蛋炒面」也能返回 5 条 0.2x 的垃圾。低于门槛的段落直接丢弃，所以 `hits` 可以是空数组——这是一个正常结果，不是错误。
+检索是两段式：先按余弦距离召回 `RERANK_CANDIDATES`（默认 20）条候选，再由精排模型重排取 `topK`。
 
-未配置 `EMBED_API_KEY` 时返回 `503`，而不是发一个必然 401 的请求。
+- `score`：**最终排序分数**。走了精排就是精排相关度（0.74 以上算能回答，0.5 以下基本无关）；`reranked=false` 时是 `1 - 余弦距离`，1 表示完全同向。**两个尺度不能混用。**
+- `vectorScore`：向量阶段的余弦分，排查「为什么这条排第一」时对照看。
+- `reranked`：本次是否真的过了精排。没配 key、超时、上游 5xx 都会自动降级为纯向量排序，**不返回错误**。
+- `minScore` 不传则按实际走的路径选默认：精排 0.5 / 向量 0.4。
+
+**`minScore` 不是可选项**：向量检索只会「取最近的 K 个」，不设门槛时问「鸡蛋炒面」也能返回 5 条 0.2x 的垃圾。低于门槛的段落直接丢弃，所以 `hits` 可以是空数组——这是一个正常结果，不是错误。
+
+`rerank: false` 可单次绕过精排，用于现场对比「加与不加」的差别。
+
+未配置 `EMBED_API_KEY` 时返回 `503`，而不是发一个必然 401 的请求。精排的 key 留空时复用 `EMBED_API_KEY`。
 
 `GET /ai/kb/stats` → `{ articles, chunks, embedded, lastIndexedAt }`。`embedded < chunks` 说明灌库中途失败过，重跑脚本即可（幂等）。
 

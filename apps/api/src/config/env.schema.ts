@@ -75,6 +75,29 @@ export const envSchema = z
     // 检索侧单独压到 6s，最多重试 1 次，最坏 ~12s 也能给用户一个明确结果。
     EMBED_QUERY_TIMEOUT_MS: intFromEnv(6_000, 1_000),
 
+    // ------------------------------------------------------------------ rerank
+    // 精排（交叉编码器）：把 query 和候选段落拼一起重新打分。
+    // 和 embedding 一样走百炼，但接口是**原生协议**而不是 OpenAI 兼容协议，
+    // base 到 /api/v1 为止，路径里还有 /services/rerank/text-rerank/text-rerank。
+    RERANK_BASE_URL: z.string().regex(/^https?:\/\/\S+$/, '必须是 http(s) 地址')
+      .default('https://dashscope.aliyuncs.com/api/v1'),
+    // 留空则复用 EMBED_API_KEY：同一个百炼账号一个 key 就够
+    RERANK_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+    RERANK_MODEL: z.string().default('qwen3.7-text-rerank'),
+    // 总开关。关掉 = 纯向量检索，用于对比效果和临时省钱
+    RERANK_ENABLED: boolFromEnv(true),
+    // 从库里捞出多少条候选送去精排。20 是经验值：
+    // 少了漏召回（向量排 20 名开外的，rerank 也难救回来），
+    // 多了线性涨钱涨时间（每 10 条约 60ms、¥0.005）
+    RERANK_CANDIDATES: intFromEnv(20, 2, 100),
+    // 精排是用户等着的路径，最多给 5s；超时即降级回向量排序，不重试
+    RERANK_TIMEOUT_MS: intFromEnv(5_000, 500),
+    // 精排分数的门槛。和余弦不是同一个尺度，不能直接套 0.4。
+    // 实测（qwen3.7-text-rerank，20 道正样本 + 3 道负样本）：
+    //   正样本 top1 落在 0.742–1.000，负样本最高只到 0.429，空档很明显。
+    // 0.5 取在空档中间偏下：既挡住无关问句，又不至于压到正常的弱相关命中。
+    RERANK_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.5),
+
     STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
     STORAGE_LOCAL_DIR: z.string().default('.data/uploads'),
     UPLOAD_MAX_BYTES: intFromEnv(10 * 1024 * 1024, 1),
